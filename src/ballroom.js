@@ -259,7 +259,7 @@ export const PRINCE_OUTFIT_COLORS = [
   { id: 'gold', label: 'Royal Gold', primary: '#D97706', dark: '#92400E', sash: '#FEF08A' }
 ];
 
-function renderPrinceSvg(outfitColorId, skinHex = '#FCD5B5', hairHex = '#4B2E1E') {
+export function renderPrinceSvg(outfitColorId, skinHex = '#FCD5B5', hairHex = '#4B2E1E') {
   const palette = findById(PRINCE_OUTFIT_COLORS, outfitColorId);
   return `
     <svg class="prince-svg" viewBox="0 0 220 340" xmlns="http://www.w3.org/2000/svg" aria-label="Royal Prince">
@@ -307,7 +307,7 @@ const GUEST_SLOTS = [
   { x: 538, y: 305, scale: 0.8, shadowCx: 586, shadowCy: 484 }
 ];
 
-function renderGuestFigureSvg(guest) {
+export function renderGuestFigureSvg(guest) {
   const skin = guest.skinHex || '#FCD5B5';
   const hair = guest.hairHex || '#4B2E1E';
   const outfit = guest.outfitHex || '#F472B6';

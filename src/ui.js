@@ -154,6 +154,8 @@ export function mountApp({ root, store, config, coloringData, coloringController
   let shopNotice = null;
   let powerBurstActive = false;
   let powerBurstTimer = null;
+  let carriageTravelPhase = 'idle';
+  let carriageTravelTimer = null;
   const pianoPlayer = createPianoPlayer();
   let activeSongId = null;
   let danceMusicActive = false;
@@ -787,9 +789,36 @@ export function mountApp({ root, store, config, coloringData, coloringController
     const cgState = state.carriage || {};
     const cgConfig = (castleConfig && castleConfig.carriage) || {};
     const activeChar = getActiveCharacter(state);
-    const princessSvg = renderPaperDollSvg(activeChar, config, {});
-    const sceneSvg = renderCarriageSvg(cgState, cgConfig, { princessSvg });
+    const princessSvg = renderPaperDollSvg(activeChar, config, { includePet: false });
+    const savedMaya = state.pals && state.pals['new-princess-at-school'];
+    const mayaData = savedMaya || {
+      ...createInitialState(config).princess,
+      name: 'Princess Maya',
+      skinTone: 'warm-tan',
+      hairstyle: 'long-braid',
+      hairColor: 'espresso-brown',
+      gown: 'sparkle-tulle',
+      gownColor: 'lavender-dream',
+      tiara: 'royal-crown',
+      petId: 'none'
+    };
+    const mayaSvg = renderPaperDollSvg(mayaData, config, { includePet: false });
+    const princeSkin = (config?.palettes?.skinTones || []).find((c) => c.id === state.ballroom?.princeSkinToneId);
+    const princeHair = (config?.palettes?.hairColors || []).find((c) => c.id === state.ballroom?.princeHairColorId);
+    const princeConfig = {
+      outfitColor: state.ballroom?.princeOutfitColor || 'royal-blue',
+      skinHex: princeSkin?.hex || '#FCD5B5',
+      hairHex: princeHair?.hex || '#4B2E1E'
+    };
+    const sceneSvg = renderCarriageSvg(cgState, cgConfig, {
+      princessSvg,
+      mayaSvg,
+      princessConfig: config,
+      princeConfig,
+      travelPhase: carriageTravelPhase
+    });
     const invited = Array.isArray(cgState.invitedFriends) ? cgState.invitedFriends : [];
+    const isRiding = carriageTravelPhase === 'riding';
 
     const categories = [
       { key: 'styles', label: '🎃 Carriage Style' },
@@ -807,6 +836,7 @@ export function mountApp({ root, store, config, coloringData, coloringController
             <p>Customize your carriage, pick a destination & invite friends!</p>
           </div>
           <div class="castle-header-actions">
+            <button type="button" class="pill-btn ${isRiding ? 'is-active' : ''}" data-carriage-ride="toggle">${isRiding ? '🛑 Stop Ride' : '✨ Take a Ride!'}</button>
             <button type="button" class="pill-btn castle-shop-shortcut" data-goto-shop="true">🛍️ Visit Shop (⭐ ${state.academy?.stars ?? 0})</button>
           </div>
         </div>
@@ -2045,12 +2075,45 @@ export function mountApp({ root, store, config, coloringData, coloringController
       return;
     }
 
+    if (btn.dataset.carriageRide) {
+      if (carriageTravelTimer) {
+        clearTimeout(carriageTravelTimer);
+        carriageTravelTimer = null;
+      }
+      carriageTravelPhase = carriageTravelPhase === 'riding' ? 'idle' : 'riding';
+      soundPlayer.playCue(carriageTravelPhase === 'riding' ? 'ballroom-enter' : 'ui-click');
+      render(store.getState());
+      return;
+    }
+
     if (btn.dataset.carriageDest) {
-      soundPlayer.playCue('sparkle-twinkle');
-      store.update((s) => {
-        s.carriage.destination = btn.dataset.carriageDest;
-        return s;
-      });
+      const nextDest = btn.dataset.carriageDest;
+      const currentDest = store.getState()?.carriage?.destination;
+      if (nextDest === currentDest && carriageTravelPhase === 'idle') {
+        soundPlayer.playCue('sparkle-twinkle');
+        return;
+      }
+      if (carriageTravelTimer) {
+        clearTimeout(carriageTravelTimer);
+        carriageTravelTimer = null;
+      }
+      carriageTravelPhase = 'departing';
+      soundPlayer.playCue('ballroom-enter');
+      render(store.getState());
+
+      carriageTravelTimer = setTimeout(() => {
+        carriageTravelPhase = 'arriving';
+        store.update((s) => {
+          s.carriage.destination = nextDest;
+          return s;
+        });
+        carriageTravelTimer = setTimeout(() => {
+          carriageTravelPhase = 'idle';
+          carriageTravelTimer = null;
+          soundPlayer.playCue('sparkle-twinkle');
+          render(store.getState());
+        }, 1700);
+      }, 1500);
       return;
     }
 

@@ -117,16 +117,43 @@ test('renderCastleSceneSvg renders bedroom and kitchen rooms with interactive st
   assert.ok(kitSvg.includes('💖'));
 });
 
-test('renderCarriageSvg renders destination and invited friends', async () => {
+test('renderCarriageSvg renders illustrated destinations, distinct styles, vector steeds, vector friends, and travel phases', async () => {
   const { renderCarriageSvg } = await import('../src/castle.js');
   const svg = renderCarriageSvg(
-    { destination: 'crystal-beach', invitedFriends: ['maya', 'pip'] },
+    {
+      destination: 'crystal-beach',
+      styles: 'swan-carriage',
+      horses: 'unicorn-pair',
+      wheels: 'starlight-wheels',
+      banners: 'floral-garland',
+      invitedFriends: ['maya', 'leo', 'pip']
+    },
     castleConfig.carriage,
-    { princessSvg: '<g id="doll"></g>' }
+    { princessSvg: '<g id="doll"></g>', travelPhase: 'arriving' }
   );
   assert.ok(svg.includes('Crystal Beach'));
-  assert.ok(svg.includes('👸'));
-  assert.ok(svg.includes('🧚'));
+  assert.ok(svg.includes('data-style="swan-carriage"'));
+  assert.ok(svg.includes('data-steed="unicorn-pair"'));
+  assert.ok(svg.includes('data-banner="floral-garland"'));
+  assert.ok(svg.includes('data-wheel-style="starlight-wheels"'));
+  assert.ok(svg.includes('data-friend-id="maya"'));
+  assert.ok(svg.includes('data-friend-id="leo"'));
+  assert.ok(svg.includes('data-friend-id="pip"'));
+  assert.ok(svg.includes('Princess Maya'));
+  assert.ok(svg.includes('Prince Leo'));
+  assert.ok(svg.includes('Fairy Pip'));
+  assert.ok(svg.includes('is-arriving'));
+  assert.ok(svg.includes('carriage-window-clip'));
+
+  const chariotSvg = renderCarriageSvg(
+    { destination: 'starlight-village', styles: 'pegasus-chariot', horses: 'pegasus-duo' },
+    castleConfig.carriage,
+    { princessSvg: '<g id="doll"></g>', travelPhase: 'departing' }
+  );
+  assert.ok(chariotSvg.includes('Starlight Village'));
+  assert.ok(chariotSvg.includes('data-style="pegasus-chariot"'));
+  assert.ok(chariotSvg.includes('data-steed="pegasus-duo"'));
+  assert.ok(chariotSvg.includes('is-departing'));
 });
 
 test('renderCastleSceneSvg positions sleeping princess on the bedroom mattress', () => {
