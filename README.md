@@ -54,6 +54,23 @@ docker compose -f docker/compose.yaml up --build
 
 Then open [http://localhost:4174](http://localhost:4174).
 
+## Automation API
+
+The running page exposes a small, permanent control surface for guided demos:
+
+```js
+window.princess.version; // 1
+window.princess.control.getState(); // plain JSON snapshot + tour status
+window.princess.control.startTour(); // style a look, open the first story,
+                                     // choose kind options, finish the episode
+window.princess.control.stopTour();  // cancel pending steps
+window.princess.control.restart();   // stop + start again
+```
+
+Tour steps, story completion, lesson completion, and tour completion dispatch
+`princess:event` with `{ v: 1, type, label, ... }` (`turn`, `win`, `score`,
+`state`, `step`). Real keyboard or pointer input stops the tour immediately.
+
 ## Documentation
 
 | Doc | Contents |

@@ -30,6 +30,7 @@ import {
   awardLessonStars,
   getAcademyProgress
 } from './lessons.js';
+import { createTourController } from './tour.js';
 
 const DRESSING_TABS = [
   { id: 'profile', icon: '👑', label: 'Profile' },
@@ -206,6 +207,268 @@ export function mountApp({ root, store, config, coloringData, coloringController
     completed: false,
     justEarnedStars: 0
   };
+
+  function dispatchGameEvent(detail) {
+    if (typeof globalThis.CustomEvent !== 'function' || typeof globalThis.dispatchEvent !== 'function') {
+      return;
+    }
+    try {
+      globalThis.dispatchEvent(
+        new CustomEvent('princess:event', { detail: { v: 1, ...detail } })
+      );
+    } catch {
+      // Never let an event listener break gameplay.
+    }
+  }
+
+  function currentEpisode() {
+    return getEpisodeById(episodesConfig, episodeSession.episodeId) || episodesConfig?.episodes?.[0] || null;
+  }
+
+  function startEpisode(episodeId) {
+    const episode = getEpisodeById(episodesConfig, episodeId) || episodesConfig?.episodes?.[0];
+    if (!episode) return false;
+    episodeSession = {
+      active: true,
+      episodeId: episode.id,
+      beatIndex: 0,
+      kindnessCount: 0,
+      selectedChoice: null,
+      completed: false,
+      justEarnedStars: 0,
+      mayaPrincess: null
+    };
+    soundPlayer.playCue('ui-click');
+    render(store.getState());
+    return true;
+  }
+
+  function selectEpisodeChoice(choiceId) {
+    const episode = currentEpisode();
+    const beat = episode?.beats?.[episodeSession.beatIndex];
+    const choice = beat?.choices?.find((c) => c.id === choiceId);
+    if (!choice) return false;
+    episodeSession.selectedChoice = choice;
+    episodeSession.kindnessCount += Number(choice.kindnessDelta || 0);
+    soundPlayer.playCue(choice.kindnessDelta > 0 ? 'sparkle-chime' : 'ui-click');
+    render(store.getState());
+    dispatchGameEvent({
+      type: 'state',
+      label: 'episode-choice',
+      episodeId: episode.id,
+      beatIndex: episodeSession.beatIndex,
+      choiceId: choice.id
+    });
+    return true;
+  }
+
+  function selectFirstEpisodeChoice() {
+    const episode = currentEpisode();
+    const beat = episode?.beats?.[episodeSession.beatIndex];
+    const choice = beat?.choices?.[0];
+    return choice ? selectEpisodeChoice(choice.id) : false;
+  }
+
+  function advanceEpisodeBeat() {
+    const episode = currentEpisode();
+    const beats = episode?.beats || [];
+    if (!episode || !beats.length) return false;
+    episodeSession.selectedChoice = null;
+    if (episodeSession.beatIndex + 1 < beats.length) {
+      episodeSession.beatIndex += 1;
+    } else {
+      episodeSession.completed = true;
+      const current = store.getState();
+      const completedList = Array.isArray(current.episodes?.completed) ? current.episodes.completed : [];
+      const ending = resolveEpisodeEnding(episode, episodeSession.kindnessCount);
+      const passedWelcoming = ending?.id === 'welcoming' || episodeSession.kindnessCount >= (episode?.kindnessThreshold ?? 3);
+      const palId = episode?.palId || (episode?.id === 'new-princess-at-school' ? 'maya' : null);
+      const shouldUnlockPal = Boolean(palId && passedWelcoming && current.pals?.[palId] && !current.pals[palId].unlocked);
+      const shouldAwardEpisode = !completedList.includes(episode.id);
+      if (shouldAwardEpisode || shouldUnlockPal) {
+        const reward = shouldAwardEpisode ? (typeof episode.starReward === 'number' ? episode.starReward : 2) : 0;
+        if (reward > 0) {
+          episodeSession.justEarnedStars = reward;
+        }
+        store.update((s) => {
+          if (shouldAwardEpisode) {
+            s.academy = {
+              ...s.academy,
+              stars: (s.academy?.stars || 0) + reward
+            };
+            s.episodes = {
+              ...s.episodes,
+              completed: [...completedList, episode.id]
+            };
+          }
+          if (shouldUnlockPal && s.pals?.[palId]) {
+            s.pals[palId].unlocked = true;
+          }
+          return s;
+        });
+        if (shouldAwardEpisode) {
+          soundPlayer.playCue('royal-fanfare');
+        }
+      }
+      render(store.getState());
+      dispatchGameEvent({
+        type: 'win',
+        label: 'episode-complete',
+        episodeId: episode.id,
+        kindness: episodeSession.kindnessCount,
+        stars: episodeSession.justEarnedStars || 0
+      });
+      return true;
+    }
+    render(store.getState());
+    dispatchGameEvent({
+      type: 'step',
+      label: 'episode-beat',
+      episodeId: episode.id,
+      beatIndex: episodeSession.beatIndex,
+      totalBeats: beats.length
+    });
+    return true;
+  }
+
+  function finishAcademyLesson(lesson) {
+    if (!lesson) return;
+    academySession.completed = true;
+    store.update((s) => {
+      const res = awardLessonStars(s.academy, lesson.id, lessonsConfig?.starRewardPerLesson || 3);
+      s.academy = { stars: res.stars, completedLessons: res.completedLessons };
+      academySession.newlyAwarded = res.newlyCompleted;
+      return s;
+    });
+    triggerSparkle();
+    dispatchGameEvent({
+      type: 'win',
+      label: 'lesson-complete',
+      lessonId: lesson.id,
+      subjectId: lesson.subjectId || null,
+      stars: academySession.newlyAwarded ? (lessonsConfig?.starRewardPerLesson || 3) : 0
+    });
+  }
+
+  function buildPrincessTourSteps() {
+    const episode = episodesConfig?.episodes?.[0];
+    if (!episode) return [];
+    const hairstyle = config?.items?.hairstyles?.[1] || config?.items?.hairstyles?.[0];
+    const hairColor = config?.palettes?.hairColors?.[1] || config?.palettes?.hairColors?.[0];
+    const gown = config?.items?.gowns?.[1] || config?.items?.gowns?.[0];
+    const gownColor = config?.palettes?.gownColors?.[1] || config?.palettes?.gownColors?.[0];
+    const steps = [
+      {
+        label: 'choose-hairstyle',
+        run() {
+          store.update((s) => {
+            s.activeTab = 'hair';
+            updateActiveCharacter(s, {
+              ...(hairstyle?.id ? { hairstyle: hairstyle.id } : {}),
+              ...(hairColor?.id ? { hairColor: hairColor.id } : {})
+            });
+            return s;
+          });
+          soundPlayer.playCue('sparkle-select');
+        }
+      },
+      {
+        label: 'choose-gown',
+        run() {
+          store.update((s) => {
+            s.activeTab = 'gowns';
+            updateActiveCharacter(s, {
+              ...(gown?.id ? { gown: gown.id, gownMode: 'preset' } : {}),
+              ...(gownColor?.id ? { gownColor: gownColor.id } : {})
+            });
+            return s;
+          });
+          soundPlayer.playCue('sparkle-select');
+        }
+      },
+      {
+        label: 'open-story',
+        run() {
+          clearAcademyAdvanceTimer();
+          academySession.lessonId = null;
+          academySession.completed = false;
+          store.update((s) => {
+            s.activeTab = 'episodes';
+            return s;
+          });
+          return startEpisode(episode.id);
+        }
+      }
+    ];
+    const beats = Array.isArray(episode.beats) ? episode.beats : [];
+    beats.forEach((beat, beatIndex) => {
+      if (Array.isArray(beat.choices) && beat.choices.length > 0) {
+        steps.push({
+          label: `story-choice-${beatIndex + 1}`,
+          run() {
+            return selectFirstEpisodeChoice();
+          }
+        });
+      }
+      steps.push({
+        label: `story-advance-${beatIndex + 1}`,
+        run() {
+          return advanceEpisodeBeat();
+        }
+      });
+    });
+    return steps;
+  }
+
+  const tourController = createTourController({
+    steps: buildPrincessTourSteps(),
+    intervalMs: 950,
+    dispatch: dispatchGameEvent,
+    onStop: (reason) => {
+      // Nothing to restore: the tour only moves game state forward and every
+      // step is idempotent. Clear any transient session so control is obvious.
+      if (reason === 'complete' || reason === 'user-input') {
+        render(store.getState());
+      }
+    }
+  });
+
+  function getControlState() {
+    const state = store.getState();
+    const character = getActiveCharacter(state);
+    const episode = currentEpisode();
+    return {
+      game: 'princess',
+      version: 1,
+      tour: tourController.getState(),
+      state: {
+        activeTab: state.activeTab,
+        activeWorld: getActiveWorld(state.activeTab),
+        princess: {
+          name: character?.name || '',
+          hairstyle: character?.hairstyle || null,
+          hairColor: character?.hairColor || null,
+          gown: character?.gown || null,
+          gownColor: character?.gownColor || null
+        },
+        stars: Number(state.academy?.stars || 0),
+        completedEpisodes: Array.isArray(state.episodes?.completed) ? [...state.episodes.completed] : [],
+        episode: {
+          active: episodeSession.active,
+          episodeId: episode?.id || episodeSession.episodeId,
+          beatIndex: episodeSession.beatIndex,
+          totalBeats: Array.isArray(episode?.beats) ? episode.beats.length : 0,
+          completed: episodeSession.completed,
+          kindness: episodeSession.kindnessCount
+        },
+        lesson: {
+          lessonId: academySession.lessonId,
+          stepIndex: academySession.stepIndex,
+          completed: academySession.completed
+        }
+      }
+    };
+  }
 
   function clearAcademyAdvanceTimer() {
     if (academyAdvanceTimer) {
@@ -1644,70 +1907,18 @@ export function mountApp({ root, store, config, coloringData, coloringController
     }
 
     if (btn.dataset.episodeChoice) {
-      const episode = getEpisodeById(episodesConfig, episodeSession.episodeId) || episodesConfig?.episodes?.[0];
-      const beat = episode?.beats?.[episodeSession.beatIndex];
-      const choice = beat?.choices?.find((c) => c.id === btn.dataset.episodeChoice);
-      if (choice) {
-        episodeSession.selectedChoice = choice;
-        episodeSession.kindnessCount += Number(choice.kindnessDelta || 0);
-        soundPlayer.playCue(choice.kindnessDelta > 0 ? 'sparkle-chime' : 'ui-click');
-        render(store.getState());
-      }
+      selectEpisodeChoice(btn.dataset.episodeChoice);
       return;
     }
 
     if (btn.dataset.episodeContinue) {
-      const advanceBeat = () => {
-        const episode = getEpisodeById(episodesConfig, episodeSession.episodeId) || episodesConfig?.episodes?.[0];
-        const beats = episode?.beats || [];
-        episodeSession.selectedChoice = null;
-        if (episodeSession.beatIndex + 1 < beats.length) {
-          episodeSession.beatIndex += 1;
-        } else {
-          episodeSession.completed = true;
-          const current = store.getState();
-          const completedList = Array.isArray(current.episodes?.completed) ? current.episodes.completed : [];
-          const ending = episode ? resolveEpisodeEnding(episode, episodeSession.kindnessCount) : null;
-          const passedWelcoming = ending?.id === 'welcoming' || episodeSession.kindnessCount >= (episode?.kindnessThreshold ?? 3);
-          const palId = episode?.palId || (episode?.id === 'new-princess-at-school' ? 'maya' : null);
-          const shouldUnlockPal = Boolean(palId && passedWelcoming && current.pals?.[palId] && !current.pals[palId].unlocked);
-          const shouldAwardEpisode = episode && !completedList.includes(episode.id);
-          if (shouldAwardEpisode || shouldUnlockPal) {
-            const reward = shouldAwardEpisode ? (typeof episode.starReward === 'number' ? episode.starReward : 2) : 0;
-            if (reward > 0) {
-              episodeSession.justEarnedStars = reward;
-            }
-            store.update((s) => {
-              if (shouldAwardEpisode) {
-                s.academy = {
-                  ...s.academy,
-                  stars: (s.academy?.stars || 0) + reward
-                };
-                s.episodes = {
-                  ...s.episodes,
-                  completed: [...completedList, episode.id]
-                };
-              }
-              if (shouldUnlockPal && s.pals?.[palId]) {
-                s.pals[palId].unlocked = true;
-              }
-              return s;
-            });
-            if (shouldAwardEpisode) {
-              soundPlayer.playCue('royal-fanfare');
-            }
-          }
-        }
-        render(store.getState());
-      };
-
       const sceneEl = root.querySelector('.episode-scene-svg');
       if (sceneEl) {
         sceneEl.classList.add('is-transitioning');
         btn.disabled = true;
-        setTimeout(advanceBeat, 300);
+        setTimeout(advanceEpisodeBeat, 300);
       } else {
-        advanceBeat();
+        advanceEpisodeBeat();
       }
       return;
     }
@@ -1730,18 +1941,7 @@ export function mountApp({ root, store, config, coloringData, coloringController
     }
 
     if (btn.dataset.episodeStart) {
-      episodeSession = {
-        active: true,
-        episodeId: btn.dataset.episodeStart,
-        beatIndex: 0,
-        kindnessCount: 0,
-        selectedChoice: null,
-        completed: false,
-        justEarnedStars: 0,
-        mayaPrincess: null
-      };
-      soundPlayer.playCue('ui-click');
-      render(store.getState());
+      startEpisode(btn.dataset.episodeStart);
       return;
     }
 
@@ -1823,14 +2023,7 @@ export function mountApp({ root, store, config, coloringData, coloringController
           if (academySession.stepIndex + 1 < questions.length) {
             academySession.stepIndex += 1;
           } else {
-            academySession.completed = true;
-            store.update((s) => {
-              const res = awardLessonStars(s.academy, lesson.id, lessonsConfig?.starRewardPerLesson || 3);
-              s.academy = { stars: res.stars, completedLessons: res.completedLessons };
-              academySession.newlyAwarded = res.newlyCompleted;
-              return s;
-            });
-            triggerSparkle();
+            finishAcademyLesson(lesson);
           }
         }
         render(store.getState());
@@ -1884,14 +2077,7 @@ export function mountApp({ root, store, config, coloringData, coloringController
               academySession.usedTileIds = [];
               academySession.spellingTiles = shuffleLetters(words[academySession.stepIndex].word);
             } else {
-              academySession.completed = true;
-              store.update((s) => {
-                const res = awardLessonStars(s.academy, lesson.id, lessonsConfig?.starRewardPerLesson || 3);
-                s.academy = { stars: res.stars, completedLessons: res.completedLessons };
-                academySession.newlyAwarded = res.newlyCompleted;
-                return s;
-              });
-              triggerSparkle();
+              finishAcademyLesson(lesson);
             }
           }
           render(store.getState());
@@ -1954,14 +2140,7 @@ export function mountApp({ root, store, config, coloringData, coloringController
               academySession.stepIndex += 1;
               academySession.playedNotes = [];
             } else {
-              academySession.completed = true;
-              store.update((s) => {
-                const res = awardLessonStars(s.academy, lesson.id, lessonsConfig?.starRewardPerLesson || 3);
-                s.academy = { stars: res.stars, completedLessons: res.completedLessons };
-                academySession.newlyAwarded = res.newlyCompleted;
-                return s;
-              });
-              triggerSparkle();
+              finishAcademyLesson(lesson);
             }
           }
           render(store.getState());
@@ -2658,6 +2837,37 @@ export function mountApp({ root, store, config, coloringData, coloringController
       flashPianoKey(keyObj.id, 260);
     });
   }
+
+  function interruptTour(event) {
+    if (event?.isTrusted && tourController.isActive()) {
+      tourController.stop('user-input');
+    }
+  }
+  globalThis.addEventListener('keydown', interruptTour, true);
+  globalThis.addEventListener('pointerdown', interruptTour, true);
+  root.addEventListener('input', interruptTour, true);
+
+  const control = {
+    getState() {
+      // JSON round-trip guarantees callers never receive live state or DOM.
+      return JSON.parse(JSON.stringify(getControlState()));
+    },
+    startTour() {
+      return tourController.start();
+    },
+    stopTour() {
+      return tourController.stop('api');
+    },
+    restart() {
+      tourController.stop('restart');
+      return tourController.start();
+    }
+  };
+
+  globalThis.princess = {
+    version: 1,
+    control
+  };
 
   store.subscribe(render);
   render(store.getState());
